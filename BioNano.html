@@ -1,0 +1,685 @@
+
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>BioTech Runner — Star Mission</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;font-family:Arial,sans-serif;background:#a5e9e3;touch-action:none}
+canvas{display:block;width:100vw;height:100dvh;touch-action:none}
+.overlay{
+ position:fixed;inset:0;display:flex;align-items:center;
+ justify-content:center;padding:15px;
+ background:rgba(22,35,67,.72);z-index:5;
+}
+.panel{
+ width:min(440px,96vw);padding:26px 22px;
+ background:linear-gradient(145deg,#fff,#e9f8ff);
+ border:4px solid white;border-radius:28px;
+ box-shadow:0 12px 40px #17294b66;text-align:center;
+ color:#26365a;
+}
+h1{color:#8052c8;margin:5px 0 12px;font-size:28px}
+h2{color:#8052c8}
+p{line-height:1.5}
+button{
+ width:100%;padding:14px 12px;margin:6px 0;
+ border:0;border-radius:15px;background:#8060d7;
+ color:white;font-size:17px;font-weight:bold;
+ cursor:pointer;box-shadow:0 4px 0 #5940a4;
+}
+button:active{transform:translateY(3px);box-shadow:none}
+.answer{background:#e5e9ff;color:#34416d;box-shadow:0 4px 0 #b9c3e9}
+.answer.correct{background:#37b98b;color:white;box-shadow:0 4px 0 #208765}
+.answer.wrong{background:#ed7790;color:white;box-shadow:0 4px 0 #bb526e}
+#feedback{font-weight:bold;min-height:26px}
+.hidden{display:none!important}
+.stars{font-size:30px;letter-spacing:7px;margin:12px}
+.sub{font-size:14px;color:#687b99;line-height:1.6}
+</style>
+</head>
+<body>
+
+<canvas id="game"></canvas>
+
+<div class="overlay" id="startScreen">
+ <div class="panel">
+  <div style="font-size:55px">🧬🔬⭐</div>
+  <h1>BioTech Runner</h1>
+  <h2>Звёздная миссия</h2>
+  <p>Помоги биотехнологу пройти лабораторию, собрать три звезды и проверить свои знания!</p>
+  <div class="stars">☆ ☆ ☆</div>
+  <p class="sub">
+   🧪 Собирай бонусы<br>
+   ⭐ Найди все три звезды<br>
+   🦠 Избегай вирусов<br>
+   📦 Перепрыгивай через коробки
+  </p>
+  <p class="sub"><b>Управление:</b><br>
+   Нажатие — прыжок.<br>
+   Удержание справа от героя — вперёд.<br>
+   Удержание слева от героя — назад.
+  </p>
+  <button id="startButton">🚀 Начать приключение</button>
+ </div>
+</div>
+
+<div class="overlay hidden" id="questionScreen">
+ <div class="panel">
+  <div style="font-size:48px">⭐🧠</div>
+  <h1>Вопрос биотехнологу!</h1>
+  <p id="questionNumber" class="sub"></p>
+  <h2 id="questionText"></h2>
+  <div id="answers"></div>
+  <p id="feedback"></p>
+  <p class="sub">Ответь правильно, чтобы получить звезду!</p>
+ </div>
+</div>
+
+<div class="overlay hidden" id="finishScreen">
+ <div class="panel">
+  <div style="font-size:55px" id="finishIcon">🏆</div>
+  <h1 id="finishTitle">Уровень пройден!</h1>
+  <div class="stars" id="finalStars"></div>
+  <h2>Результаты миссии</h2>
+  <p id="finalTime"></p>
+  <p id="finalScore"></p>
+  <p id="finalLives"></p>
+  <h2 id="finalMessage"></h2>
+  <button onclick="startGame()">🔄 Играть ещё раз</button>
+ </div>
+</div>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+let W,H,ground,dpr;
+function resize(){
+ dpr=window.devicePixelRatio||1;
+ W=window.innerWidth;
+ H=window.innerHeight;
+ canvas.width=W*dpr;
+ canvas.height=H*dpr;
+ canvas.style.width=W+"px";
+ canvas.style.height=H+"px";
+ ctx.setTransform(dpr,0,0,dpr,0,0);
+ ground=H-85;
+}
+window.addEventListener("resize",resize);
+resize();
+
+const WORLD=4400;
+const questions=[
+ {
+  q:"Какой микроорганизм чаще всего используют для производства хлебопекарных дрожжей?",
+  a:["Saccharomyces cerevisiae","Escherichia coli","Lactobacillus acidophilus"],
+  correct:0
+ },
+ {
+  q:"Как называется процесс получения продуктов с помощью микроорганизмов?",
+  a:["Фотосинтез","Биотехнологический процесс","Кристаллизация"],
+  correct:1
+ },
+ {
+  q:"Какой прибор используют для выращивания микроорганизмов в контролируемых условиях?",
+  a:["Центрифуга","Спектрофотометр","Биореактор"],
+  correct:2
+ }
+];
+
+let player,camera,items,viruses,boxes;
+let starsCollected=0,score=0,lives=3;
+let elapsed=0;
+let running=false,questionOpen=false,finished=false;
+let questionIndex=0;
+let lastFrame=0;
+let direction=0;
+let pointer=null;
+let pressStart=0;
+let pressTimer=null;
+let longPress=false;
+let levelProgress=0;
+let particles=[];
+
+function makeLevel(){
+ player={x:100,y:ground-72,w:42,h:72,vy:0,onGround:true,inv:0};
+ camera=0;
+ starsCollected=0;
+ score=0;
+ lives=3;
+ elapsed=0;
+ questionIndex=0;
+ levelProgress=0;
+ questionOpen=false;
+ finished=false;
+ direction=0;
+ particles=[];
+
+ items=[];
+ for(let x=350;x<WORLD-200;x+=240){
+  items.push({x:x+Math.random()*65,y:ground-90-Math.random()*65,taken:false});
+ }
+
+ // Три звезды
+ const starPositions=[1050,2200,3450];
+ items.push(...starPositions.map((x,i)=>({
+  x,y:ground-125-(i%2)*30,type:"star",taken:false,index:i
+ })));
+
+ viruses=[];
+ for(let x=650;x<WORLD-200;x+=550){
+  viruses.push({x:x+Math.random()*100,alive:true,phase:Math.random()*6});
+ }
+
+ boxes=[];
+ for(let x=500;x<WORLD-200;x+=420){
+  boxes.push({x:x+Math.random()*90,w:48+Math.random()*28,h:32+Math.random()*23});
+ }
+}
+
+function startGame(){
+ document.querySelectorAll(".overlay").forEach(e=>e.classList.add("hidden"));
+ makeLevel();
+ running=true;
+ lastFrame=performance.now();
+ requestAnimationFrame(loop);
+}
+document.getElementById("startButton").onclick=startGame;
+
+function jump(){
+ if(!running||questionOpen||finished)return;
+ if(player.onGround){
+  player.vy=-14;
+  player.onGround=false;
+  burst(player.x+20,player.y+65,"#fff4b0",5);
+ }
+}
+
+function pointerDown(e){
+ if(!running||questionOpen)return;
+ e.preventDefault();
+ pointer={x:e.clientX,id:e.pointerId};
+ pressStart=performance.now();
+ longPress=false;
+ direction=0;
+ clearTimeout(pressTimer);
+ pressTimer=setTimeout(()=>{
+  if(!pointer)return;
+  longPress=true;
+  updateDirection();
+ },160);
+}
+function updateDirection(){
+ if(!pointer)return;
+ const hero=player.x-camera+player.w/2;
+ direction=pointer.x>hero+20?1:pointer.x<hero-20?-1:0;
+}
+function pointerMove(e){
+ if(!pointer||e.pointerId!==pointer.id)return;
+ pointer.x=e.clientX;
+ if(longPress)updateDirection();
+}
+function pointerUp(e){
+ if(!pointer||e.pointerId!==pointer.id)return;
+ clearTimeout(pressTimer);
+ const duration=performance.now()-pressStart;
+ if(duration<160&&!longPress)jump();
+ pointer=null;
+ direction=0;
+}
+canvas.addEventListener("pointerdown",pointerDown);
+canvas.addEventListener("pointermove",pointerMove);
+canvas.addEventListener("pointerup",pointerUp);
+canvas.addEventListener("pointercancel",pointerUp);
+
+window.addEventListener("keydown",e=>{
+ if(e.code==="ArrowRight"||e.code==="KeyD")direction=1;
+ if(e.code==="ArrowLeft"||e.code==="KeyA")direction=-1;
+ if(e.code==="Space"||e.code==="ArrowUp")jump();
+});
+window.addEventListener("keyup",e=>{
+ if(["ArrowRight","KeyD","ArrowLeft","KeyA"].includes(e.code))direction=0;
+});
+
+function hit(a,b){
+ return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;
+}
+function burst(x,y,color,n){
+ for(let i=0;i<n;i++){
+  particles.push({x,y,vx:(Math.random()-.5)*5,vy:(Math.random()-.5)*5-2,life:1,color});
+ }
+}
+function updateParticles(dt){
+ particles.forEach(p=>{
+  p.x+=p.vx*dt*60;
+  p.y+=p.vy*dt*60;
+  p.vy+=.12*dt*60;
+  p.life-=dt*1.6;
+ });
+ particles=particles.filter(p=>p.life>0);
+}
+
+function update(dt){
+ updateParticles(dt);
+ if(!running||questionOpen||finished)return;
+
+ elapsed+=dt;
+ player.x+=direction*5.2*dt*60;
+ player.x=Math.max(0,Math.min(WORLD-player.w,player.x));
+
+ player.vy+=.65*dt*60;
+ player.y+=player.vy*dt*60;
+ if(player.y+player.h>=ground){
+  player.y=ground-player.h;
+  player.vy=0;
+  player.onGround=true;
+ }
+ if(player.inv>0)player.inv-=dt;
+
+ camera=Math.max(0,Math.min(WORLD-W,player.x-W*.35));
+ const p={x:player.x+6,y:player.y+5,w:player.w-12,h:player.h-8};
+
+ // Бонусные пробирки и звёзды
+ items.forEach(item=>{
+  if(item.taken)return;
+  if(hit(p,{x:item.x-15,y:item.y-20,w:30,h:40})){
+   if(item.type==="star"){
+    item.taken=true;
+    openQuestion(item.index);
+   }else{
+    item.taken=true;
+    score+=10;
+    burst(item.x,item.y,"#43d9c2",9);
+   }
+  }
+ });
+
+ // Только вирусы отнимают жизни
+ viruses.forEach(v=>{
+  if(v.alive&&hit(p,{x:v.x-19,y:ground-46,w:38,h:42})){
+   v.alive=false;
+   loseLife();
+  }
+ });
+
+ // Коробки — без потери жизней.
+ // При столкновении персонаж не проходит сквозь коробку.
+ boxes.forEach(b=>{
+  const r={x:b.x,y:ground-b.h,w:b.w,h:b.h};
+  if(hit(p,r)){
+   if(player.x+player.w/2<b.x+b.w/2){
+    player.x=b.x-player.w;
+   }else{
+    player.x=b.x+b.w;
+   }
+   if(player.x<0)player.x=0;
+  }
+ });
+
+ levelProgress=player.x/WORLD;
+ if(player.x>=WORLD-100)finishGame(false);
+}
+
+function loseLife(){
+ if(player.inv>0)return;
+ lives--;
+ player.inv=1.5;
+ burst(player.x+20,player.y+25,"#b878ff",12);
+ if(lives<=0)finishGame(true);
+}
+
+function openQuestion(index){
+ questionOpen=true;
+ direction=0;
+ const q=questions[index];
+ document.getElementById("questionNumber").textContent=
+  "Вопрос "+(index+1)+" из 3";
+ document.getElementById("questionText").textContent=q.q;
+ document.getElementById("feedback").textContent="";
+ const container=document.getElementById("answers");
+ container.innerHTML="";
+ q.a.forEach((answer,i)=>{
+  const button=document.createElement("button");
+  button.className="answer";
+  button.textContent=String.fromCharCode(65+i)+". "+answer;
+  button.onclick=()=>checkAnswer(i,button);
+  container.appendChild(button);
+ });
+ document.getElementById("questionScreen").classList.remove("hidden");
+}
+
+function checkAnswer(i,button){
+ const q=questions[questionIndex];
+ const feedback=document.getElementById("feedback");
+ if(i===q.correct){
+  button.classList.add("correct");
+  feedback.textContent="🎉 Правильно! Звезда твоя!";
+  feedback.style.color="#1b9c71";
+  starsCollected++;
+  score+=100;
+  burst(player.x+20,player.y,"#ffcf45",20);
+  setTimeout(()=>{
+   document.getElementById("questionScreen").classList.add("hidden");
+   questionOpen=false;
+   questionIndex++;
+  },850);
+ }else{
+  button.classList.add("wrong");
+  feedback.textContent="❌ Не совсем! Попробуй ещё раз.";
+  feedback.style.color="#dc5877";
+ }
+}
+
+function finishGame(lost){
+ running=false;
+ finished=true;
+ questionOpen=false;
+ direction=0;
+ document.getElementById("questionScreen").classList.add("hidden");
+ document.getElementById("finishScreen").classList.remove("hidden");
+
+ document.getElementById("finishTitle").textContent=
+  lost?"Миссия завершена!":"Уровень пройден!";
+ document.getElementById("finishIcon").textContent=
+  lost?"🦠":"🏆";
+ document.getElementById("finalStars").textContent=
+  "⭐".repeat(starsCollected)+"☆".repeat(3-starsCollected);
+ document.getElementById("finalTime").innerHTML=
+  "⏱ Время прохождения: <b>"+elapsed.toFixed(2)+" сек.</b>";
+ document.getElementById("finalScore").innerHTML=
+  "⭐ Собрано звёзд: <b>"+starsCollected+" из 3</b><br>🧪 Очки: <b>"+score+"</b>";
+ document.getElementById("finalLives").textContent=
+  "❤️ Осталось жизней: "+lives;
+ document.getElementById("finalMessage").textContent=
+  lost?"Попробуй ещё раз, исследователь!":
+  starsCollected===3?"Идеальный результат! Ты настоящий мастер биотехнологии!":
+  "Отличная работа! Попробуй собрать все три звезды!";
+}
+
+// Фон
+function drawBackground(){
+ const g=ctx.createLinearGradient(0,0,0,H);
+ g.addColorStop(0,"#81d8e6");
+ g.addColorStop(.55,"#c6f0e9");
+ g.addColorStop(1,"#f8e6f4");
+ ctx.fillStyle=g;
+ ctx.fillRect(0,0,W,H);
+
+ // Декоративные облака
+ for(let i=0;i<8;i++){
+  const x=(i*220-camera*.2)%(W+200)-50;
+  const y=45+(i%3)*45;
+  ctx.fillStyle="#ffffff99";
+  ctx.beginPath();
+  ctx.arc(x,y,24,0,Math.PI*2);
+  ctx.arc(x+25,y-12,30,0,Math.PI*2);
+  ctx.arc(x+53,y,23,0,Math.PI*2);
+  ctx.fill();
+ }
+
+ // Лабораторные окна
+ for(let i=0;i<9;i++){
+  const x=(i*185-camera*.35)%(W+185)-30;
+  ctx.fillStyle="#fff9";
+  roundRect(x,155,105,155,13,true);
+  ctx.strokeStyle="#66b8c5";
+  ctx.lineWidth=4;
+  roundRect(x,155,105,155,13,false);
+  ctx.beginPath();
+  ctx.moveTo(x+52,155);ctx.lineTo(x+52,310);
+  ctx.moveTo(x,230);ctx.lineTo(x+105,230);
+  ctx.stroke();
+ }
+
+ // Пол
+ ctx.fillStyle="#8dc4a5";
+ ctx.fillRect(0,ground,W,H-ground);
+ ctx.fillStyle="#4aab91";
+ ctx.fillRect(0,ground,W,8);
+ for(let i=0;i<20;i++){
+  const x=(i*100-camera*.7)%W;
+  ctx.fillStyle="#b4e1b5";
+  roundRect(x,ground+25,55,7,3,true);
+ }
+}
+function roundRect(x,y,w,h,r,fill){
+ ctx.beginPath();
+ ctx.roundRect(x,y,w,h,r);
+ if(fill)ctx.fill();else ctx.stroke();
+}
+
+// Пробирка
+function drawTube(x,y){
+ ctx.save();
+ ctx.translate(x,y);
+ ctx.rotate(Math.sin(performance.now()/220+x)*.1);
+ ctx.shadowColor="#4fffe3";
+ ctx.shadowBlur=12;
+ ctx.fillStyle="#ffffff";
+ ctx.strokeStyle="#31a6a6";
+ ctx.lineWidth=2;
+ roundRect(-8,-16,16,31,5,true);
+ ctx.strokeRect(-8,-16,16,31);
+ ctx.fillStyle="#ec76bd";
+ ctx.fillRect(-6,2,12,10);
+ ctx.fillStyle="#277c9e";
+ ctx.fillRect(-10,-20,20,6);
+ ctx.restore();
+}
+
+// Звезда
+function drawStar(x,y){
+ ctx.save();
+ ctx.translate(x,y+Math.sin(performance.now()/220+x)*5);
+ ctx.rotate(performance.now()/900);
+ ctx.shadowColor="#ffbf35";
+ ctx.shadowBlur=22;
+ ctx.fillStyle="#ffcf43";
+ ctx.strokeStyle="#fff4b2";
+ ctx.lineWidth=3;
+ ctx.beginPath();
+ for(let i=0;i<10;i++){
+  const r=i%2===0?21:10;
+  const a=-Math.PI/2+i*Math.PI/5;
+  ctx.lineTo(Math.cos(a)*r,Math.sin(a)*r);
+ }
+ ctx.closePath();
+ ctx.fill();ctx.stroke();
+ ctx.restore();
+}
+
+// Вирус
+function drawVirus(x,y,phase){
+ ctx.save();
+ ctx.translate(x,y+Math.sin(phase)*5);
+ ctx.rotate(Math.sin(phase)*.1);
+ ctx.shadowColor="#8e4de8";ctx.shadowBlur=12;
+ ctx.strokeStyle="#7044c1";ctx.lineWidth=4;
+ for(let i=0;i<12;i++){
+  const a=i*Math.PI/6;
+  ctx.beginPath();
+  ctx.moveTo(Math.cos(a)*16,Math.sin(a)*16);
+  ctx.lineTo(Math.cos(a)*26,Math.sin(a)*26);
+  ctx.stroke();
+  ctx.fillStyle="#bd91fa";
+  ctx.beginPath();
+  ctx.arc(Math.cos(a)*27,Math.sin(a)*27,5,0,Math.PI*2);
+  ctx.fill();
+ }
+ ctx.fillStyle="#9c71e9";
+ ctx.beginPath();ctx.arc(0,0,21,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle="white";
+ ctx.beginPath();
+ ctx.arc(-7,-5,5,0,Math.PI*2);
+ ctx.arc(7,-5,5,0,Math.PI*2);
+ ctx.fill();
+ ctx.fillStyle="#402c68";
+ ctx.beginPath();
+ ctx.arc(-7,-5,2,0,Math.PI*2);
+ ctx.arc(7,-5,2,0,Math.PI*2);
+ ctx.fill();
+ ctx.strokeStyle="#402c68";ctx.lineWidth=2;
+ ctx.beginPath();ctx.arc(0,5,7,.2,Math.PI-.2);ctx.stroke();
+ ctx.restore();
+}
+
+// Персонаж
+function drawPlayer(){
+ const x=player.x-camera,y=player.y;
+ if(player.inv>0&&Math.floor(performance.now()/100)%2===0)return;
+ ctx.save();
+ ctx.translate(x,y);
+
+ const walk=direction?Math.sin(performance.now()/70)*8:0;
+
+ // Тень
+ ctx.fillStyle="#345c6555";
+ ctx.beginPath();ctx.ellipse(22,73,23,5,0,0,Math.PI*2);ctx.fill();
+
+ // Ноги
+ ctx.strokeStyle="#34455b";ctx.lineWidth=7;ctx.lineCap="round";
+ ctx.beginPath();
+ ctx.moveTo(16,58);ctx.lineTo(13+walk,70);
+ ctx.moveTo(29,58);ctx.lineTo(31-walk,70);
+ ctx.stroke();
+ ctx.fillStyle="#34455b";
+ roundRect(4+walk,68,16,7,3,true);
+ roundRect(25-walk,68,16,7,3,true);
+
+ // Халат
+ ctx.fillStyle="#fff";ctx.strokeStyle="#b4d2e0";ctx.lineWidth=2;
+ ctx.beginPath();
+ ctx.moveTo(12,23);ctx.lineTo(30,23);
+ ctx.lineTo(41,61);ctx.lineTo(4,61);ctx.closePath();
+ ctx.fill();ctx.stroke();
+
+ // Лацканы
+ ctx.fillStyle="#d8eff6";
+ ctx.beginPath();ctx.moveTo(13,23);ctx.lineTo(22,35);ctx.lineTo(19,47);ctx.closePath();ctx.fill();
+ ctx.beginPath();ctx.moveTo(30,23);ctx.lineTo(22,35);ctx.lineTo(26,47);ctx.closePath();ctx.fill();
+
+ // Руки
+ ctx.strokeStyle="#fff";ctx.lineWidth=8;
+ ctx.beginPath();
+ ctx.moveTo(12,28);ctx.lineTo(4,47);
+ ctx.moveTo(31,28);ctx.lineTo(39,44);ctx.stroke();
+
+ ctx.fillStyle="#e9b38e";
+ ctx.beginPath();ctx.arc(39,45,4,0,Math.PI*2);ctx.fill();
+
+ // Карман и значок
+ ctx.strokeStyle="#9dc5d0";ctx.lineWidth=1;
+ ctx.strokeRect(25,42,10,12);
+ ctx.fillStyle="#18a78b";ctx.font="bold 8px Arial";
+ ctx.fillText("DNA",25,50);
+
+ // Шея и голова
+ ctx.fillStyle="#edbf99";ctx.fillRect(17,17,10,9);
+ ctx.beginPath();ctx.arc(22,13,12,0,Math.PI*2);ctx.fill();
+
+ // Волосы
+ ctx.fillStyle="#574035";
+ ctx.beginPath();ctx.arc(22,9,12,Math.PI,Math.PI*2);ctx.fill();
+ ctx.fillRect(10,8,5,8);
+
+ // Лицо
+ ctx.fillStyle="#28384d";
+ ctx.beginPath();ctx.arc(26,13,1.5,0,Math.PI*2);ctx.fill();
+
+ // Очки
+ ctx.strokeStyle="#348d9b";ctx.lineWidth=1.5;
+ ctx.strokeRect(22,10,9,7);
+
+ ctx.restore();
+}
+
+function drawHUD(){
+ ctx.save();
+ ctx.fillStyle="#ffffffdf";
+ roundRect(12,12,225,112,18,true);
+ ctx.fillStyle="#35446c";
+ ctx.font="bold 17px Arial";
+ ctx.fillText("⏱ "+elapsed.toFixed(1)+" сек.",25,39);
+ ctx.fillText("🧪 "+score+" очков",25,65);
+ ctx.fillText("❤️ "+"❤".repeat(lives)+"♡".repeat(3-lives),25,91);
+ ctx.font="bold 13px Arial";
+ ctx.fillText("ЗВЁЗДЫ",25,113);
+ for(let i=0;i<3;i++){
+  ctx.font="25px Arial";
+  ctx.fillStyle=i<starsCollected?"#ffc12e":"#c7c7d8";
+  ctx.fillText("★",108+i*31,115);
+ }
+
+ // Полоса прогресса
+ ctx.fillStyle="#ffffffdd";
+ roundRect(W-170,23,150,13,8,true);
+ ctx.fillStyle="#805bd7";
+ roundRect(W-170,23,150*levelProgress,13,8,true);
+ ctx.fillStyle="#34446a";
+ ctx.font="bold 11px Arial";
+ ctx.fillText("ПРОХОЖДЕНИЕ",W-170,17);
+ ctx.restore();
+}
+
+function draw(){
+ drawBackground();
+
+ boxes.forEach(b=>{
+  const x=b.x-camera;
+  ctx.fillStyle="#e7ad70";
+  roundRect(x,ground-b.h,b.w,b.h,7,true);
+  ctx.strokeStyle="#b8794e";ctx.lineWidth=3;
+  roundRect(x,ground-b.h,b.w,b.h,7,false);
+  ctx.fillStyle="#f8d3a0";
+  roundRect(x+6,ground-b.h+7,b.w-12,6,3,true);
+  ctx.fillStyle="#bb8458";
+  ctx.fillRect(x+b.w/2-2,ground-b.h+16,4,b.h-20);
+ });
+
+ items.forEach(item=>{
+  if(item.taken)return;
+  if(item.type==="star")drawStar(item.x-camera,item.y);
+  else drawTube(item.x-camera,item.y);
+ });
+
+ viruses.forEach(v=>{
+  if(v.alive)drawVirus(v.x-camera,ground-31,performance.now()/300+v.phase);
+ });
+
+ drawPlayer();
+
+ particles.forEach(p=>{
+  ctx.globalAlpha=Math.max(0,p.life);
+  ctx.fillStyle=p.color;
+  ctx.beginPath();ctx.arc(p.x-camera,p.y,4,0,Math.PI*2);ctx.fill();
+  ctx.globalAlpha=1;
+ });
+
+ drawHUD();
+}
+
+function loop(now){
+ if(!running&&!questionOpen)return;
+ const dt=Math.min((now-lastFrame)/1000,.04);
+ lastFrame=now;
+ update(dt);
+ draw();
+ if(running||questionOpen)requestAnimationFrame(loop);
+}
+
+// Запуск игрового цикла после закрытия вопроса
+const originalOpenQuestion=openQuestion;
+openQuestion=function(index){
+ originalOpenQuestion(index);
+ requestAnimationFrame(loop);
+};
+
+makeLevel();
+draw();
+</script>
+</body>
+</html>
